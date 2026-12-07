@@ -21,6 +21,17 @@ public class Board {
     public Board() {
         initializePieces();
     }
+
+    public Board copy() {
+        Board newBoard = new Board();
+        for (int r = 0; r < ROWS; r++) {
+            for (int c = 0; c < COLS; c++) {
+                newBoard.pieces[r][c] = this.pieces[r][c]; 
+            }
+        }
+        newBoard.isRedTurn = this.isRedTurn;
+        return newBoard;
+    }
     
     public void initializePieces() {
         //初始化
@@ -194,31 +205,10 @@ public class Board {
         return safe;
     }
 
-    //检查某一方是否有合法走法
-    public boolean hasAnyLegalMove(boolean isRedSide) {
-        for (int r = 0; r < ROWS; r++) {
-            for (int c = 0; c < COLS; c++) {
-                Piece piece = pieces[r][c];
-                if (piece != null && piece.isRed() == isRedSide) {
-                    //尝试走到棋盘上的每一个格子
-                    for (int tr = 0; tr < ROWS; tr++) {
-                        for (int tc = 0; tc < COLS; tc++) {
-                            //检查局部走法是否合法
-                            if (isPseudoLegalMove(r, c, tr, tc)) {
-                                if(wouldBeSafe(r, c, tr, tc)) return true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return false; 
-    }
-
     public boolean tryMove(int fromRow, int fromCol, int toRow, int toCol) {    
         //回合合法性检查
         Piece piece = getPieceAt(fromRow, fromCol);
-        if (piece.isRed() != isRedTurn()) {
+        if (piece == null || piece.isRed() != isRedTurn()) {
             return false;
         }
 
@@ -342,16 +332,5 @@ public class Board {
         }
 
         return bonus;
-    }
-
-    public Board copy() {
-        Board newBoard = new Board();
-        for (int r = 0; r < ROWS; r++) {
-            for (int c = 0; c < COLS; c++) {
-                newBoard.pieces[r][c] = this.pieces[r][c]; 
-            }
-        }
-        newBoard.isRedTurn = this.isRedTurn;
-        return newBoard;
     }
 }

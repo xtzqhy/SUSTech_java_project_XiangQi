@@ -24,14 +24,15 @@ public class ChessController extends MouseAdapter {
     private int selectedCol = -1;
     private boolean isGameOver = false;
 
-    private int maxUndoCount = 3;
-    private int redUndoCount = 3;    
-    private int blackUndoCount = 3;  
+    private int redUndoCount = 0;    
+    private int blackUndoCount = 0;  
 
     private boolean isAIThinking = false;
-    private AIPlayer aiPlayer;      
     private boolean isAIMode = false; 
-    private boolean isAIRed = false; 
+    private boolean isAIRed = false;  
+
+    // 每局递增，用于丢弃上一局遗留的 AI 结果
+    private int gameId = 0;
 
     public ChessController(Board board, BoardPanel boardPanel, ChessFrame frame) {
         this.board = board;
@@ -88,15 +89,7 @@ public class ChessController extends MouseAdapter {
         if (moveSuccess) {
             boardPanel.showLastMove(selectedRow, selectedCol, row, col);
             clearSelection();
-            boolean nextSide = board.isRedTurn();
-            String sideName = nextSide ? "红方" : "黑方";
-            String undoInfo = " (剩余悔棋次数 红:" + redUndoCount + " 黑:" + blackUndoCount + ")";
-            
-            if (board.isInCheck(nextSide)) {
-                frame.updateStatus("当前回合：" + sideName + "正被将军！" + undoInfo, true); 
-            } else {
-                frame.updateStatus("当前回合：" + sideName + undoInfo, false); 
-            }
+            refreshStatus("");
             
             checkGameOver();
 
@@ -129,10 +122,30 @@ public class ChessController extends MouseAdapter {
         boardPanel.showSelection(-1, -1);
     }
 
+    /*刷新状态栏。prefix 可以为空，例如 "已撤回红方的棋。"。
+      统一处理：当前回合、是否被将军、剩余悔棋次数、游戏结束。*/
+    private void refreshStatus(String prefix) {
+        String p = (prefix == null) ? "" : prefix;
+
+        if (isGameOver) {
+            frame.updateStatus(p.isEmpty() ? "游戏结束" : p, true);
+            return;
+        }
+
+        boolean redTurn = board.isRedTurn();
+        String sideName = redTurn ? "红方" : "黑方";
+        boolean inCheck = board.isInCheck(redTurn);
+
+        String text = p + "当前回合：" + sideName
+                + (inCheck ? "正被将军！" : "")
+                + " (剩余悔棋次数 红:" + redUndoCount + " 黑:" + blackUndoCount + ")";
+        frame.updateStatus(text, inCheck);
+    }
+
     private void checkGameOver() {
         boolean sideToMove = board.isRedTurn();
 
-        if (board.hasAnyLegalMove(sideToMove)) {
+        if (!board.getAllLegalMoves(sideToMove).isEmpty()) {
             return;
         }
 
@@ -144,68 +157,76 @@ public class ChessController extends MouseAdapter {
                 "游戏结束",
                 JOptionPane.INFORMATION_MESSAGE);
         isGameOver = true;
-        frame.updateStatus("游戏结束！", true);
+        refreshStatus(winner + "胜！游戏结束");
     }
 
     //新游戏
     public void resetGame() {
-        while(true){
-            int modeChoice = JOptionPane.showConfirmDialog(null, 
-                    "是否开启人机对战模式？", 
-                    "游戏模式选择", 
-                    JOptionPane.YES_NO_OPTION);
-            if (modeChoice == JOptionPane.CLOSED_OPTION) return; 
-            isAIMode = (modeChoice == JOptionPane.YES_OPTION);
-            if (isAIMode) {
-                int colorChoice = JOptionPane.showConfirmDialog(null, 
-                        "你想执红（先手）还是执黑（后手）？\n选“是”执红，选“否”执黑。", 
-                        "选择阵营", JOptionPane.YES_NO_OPTION);
-                
-                if (colorChoice == JOptionPane.CLOSED_OPTION) continue; 
-                isAIRed = (colorChoice == JOptionPane.NO_OPTION); 
-                aiPlayer = new AIPlayer(board, isAIRed);
-            } else {
-                aiPlayer = null; 
-            }
-            break;
+        // 1. 先把选项收集到局部变量，任何一步取消都不改变当前对局
+        int modeChoice = JOptionPane.showConfirmDialog(frame,
+                "是否开启人机对战模式？",
+                "游戏模式选择",
+                JOptionPane.YES_NO_OPTION);
+        if (modeChoice == JOptionPane.CLOSED_OPTION) {
+            return;
         }
 
-        while (true) {
-            String input = JOptionPane.showInputDialog(null, 
-                    "请输入双方各自允许的最大悔棋次数（必须是非负整数）：", 
-                    "游戏设置", 
-                    JOptionPane.QUESTION_MESSAGE);
-            
-            if (input == null) {
-                return; 
+        boolean newAIMode = (modeChoice == JOptionPane.YES_OPTION);
+        boolean newAIRed = false;
+        if (newAIMode) {
+            int colorChoice = JOptionPane.showConfirmDialog(frame,
+                    "你想执红（先手）还是执黑（后手）？\n选“是”执红，选“否”执黑。",
+                    "选择阵营",
+                    JOptionPane.YES_NO_OPTION);
+            if (colorChoice == JOptionPane.CLOSED_OPTION) {
+                return;
             }
-            
+            newAIRed = (colorChoice == JOptionPane.NO_OPTION);
+        }
+
+        int newMaxUndo = 0;
+        while (true) {
+            String input = JOptionPane.showInputDialog(frame,
+                    "请输入双方各自允许的最大悔棋次数（必须是非负整数）：",
+                    "游戏设置",
+                    JOptionPane.QUESTION_MESSAGE);
+            if (input == null) {
+                return;
+            }
+
             try {
-                int parsedValue = Integer.parseInt(input.trim());
-                if (parsedValue < 0) {
-                    JOptionPane.showMessageDialog(null, 
-                            "输入不合法！悔棋次数必须是非负整数。", 
-                            "输入错误", 
+                newMaxUndo = Integer.parseInt(input.trim());
+                if (newMaxUndo < 0) {
+                    JOptionPane.showMessageDialog(frame,
+                            "输入不合法！悔棋次数必须是非负整数。",
+                            "输入错误",
                             JOptionPane.ERROR_MESSAGE);
-                    continue; 
+                    continue;
                 }
-                maxUndoCount = parsedValue;
-                break; 
+                break;
             } catch (NumberFormatException e) {
-                JOptionPane.showMessageDialog(null, 
-                        "输入不合法！悔棋次数必须是非负整数。", 
-                        "输入错误", 
+                JOptionPane.showMessageDialog(frame,
+                        "输入不合法！悔棋次数必须是非负整数。",
+                        "输入错误",
                         JOptionPane.ERROR_MESSAGE);
             }
         }
-        redUndoCount = maxUndoCount;
-        blackUndoCount = maxUndoCount;
-        board.initializePieces();            
-        boardPanel.clearLastMove();     
-        clearSelection();               
-        isGameOver = false;      
-        frame.updateStatus("当前回合：红方 (剩余悔棋次数 红:" + redUndoCount + " 黑:" + blackUndoCount + ")", false);
-        boardPanel.repaint();  
+
+        // 2. 所有输入都确认后，才真正开始新局
+        isAIMode = newAIMode;
+        isAIRed = newAIRed;
+
+        redUndoCount = newMaxUndo;
+        blackUndoCount = newMaxUndo;
+
+        gameId++;              // 让旧 AI 线程的结果失效
+        isAIThinking = false;
+
+        board.initializePieces();
+        boardPanel.clearLastMove();
+        clearSelection();
+        isGameOver = false;
+        refreshStatus("");
 
         if (isAIMode && isAIRed) {
             triggerAIMove();
@@ -214,37 +235,60 @@ public class ChessController extends MouseAdapter {
 
     //认输
     public void resign() {
-        if (isGameOver) return;         
-        
-        boolean isRedTurn = board.isRedTurn();
-        String winner = isRedTurn ? "黑方" : "红方"; 
-        
-        JOptionPane.showMessageDialog(
-                boardPanel, 
-                winner + "胜！（对方认输）", 
-                "游戏结束", 
+        if (isGameOver) {
+            return;
+        }
+
+        // 人机模式：认输的永远是玩家；双人模式：当前轮到的一方认输
+        boolean loserIsRed = isAIMode ? !isAIRed : board.isRedTurn();
+        String loserName = loserIsRed ? "红方" : "黑方";
+        String winner = loserIsRed ? "黑方" : "红方";
+
+        int choice = JOptionPane.showConfirmDialog(frame,
+                "确定要认输吗？认输方：" + loserName,
+                "认输",
+                JOptionPane.YES_NO_OPTION);
+        if (choice != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        JOptionPane.showMessageDialog(frame,
+                winner + "胜！（对方认输）",
+                "游戏结束",
                 JOptionPane.INFORMATION_MESSAGE);
-                
+
         isGameOver = true;
+        refreshStatus(winner + "胜！（对方认输）");
     }
 
     //求和
     public void agreeDraw() {
-        if (isGameOver) return;
+        if (isGameOver) {
+            return;
+        }
 
-        int choice = JOptionPane.showConfirmDialog(
-                null, 
-                "对方同意和棋吗？", 
-                "求和", 
-                JOptionPane.YES_NO_OPTION);
-                
-        if (choice == JOptionPane.YES_OPTION) {
-            JOptionPane.showMessageDialog(
-                    null, 
-                    "游戏结束，双方和棋！", 
-                    "和棋", 
+        if (isAIMode) {
+            JOptionPane.showMessageDialog(frame,
+                    "游戏结束，双方和棋！",
+                    "和棋",
                     JOptionPane.INFORMATION_MESSAGE);
             isGameOver = true;
+            refreshStatus("双方和棋！");
+            return;
+        }
+
+        int choice = JOptionPane.showConfirmDialog(frame,
+                "对方同意和棋吗？",
+                "求和",
+                JOptionPane.YES_NO_OPTION);
+
+        if (choice == JOptionPane.YES_OPTION) {
+            JOptionPane.showMessageDialog(frame,
+                    "游戏结束，双方和棋！",
+                    "和棋",
+                    JOptionPane.INFORMATION_MESSAGE);
+            isGameOver = true;
+            refreshStatus("双方和棋！");
         }
     }
 
@@ -288,18 +332,12 @@ public class ChessController extends MouseAdapter {
         }
         clearSelection();
         boardPanel.clearLastMove();
-        boardPanel.repaint();
         
-        if(isAIMode){
-            frame.updateStatus("已撤回你的棋。当前回合：" + (playerIsRed ? "红方" : "黑方") + 
-                            " (剩余悔棋次数 红:" + redUndoCount + " 黑:" + blackUndoCount + ")", false);
-        }
-        else{
-            boolean currentSide = board.isRedTurn(); 
+        if (isAIMode) {
+            refreshStatus("已撤回你的棋。");
+        } else {
             String lastMoverName = isLastMoverRed ? "红方" : "黑方";
-            
-            frame.updateStatus("已撤回" + lastMoverName + "的棋。当前回合：" + (currentSide ? "红方" : "黑方") + 
-                            " (剩余悔棋次数 红:" + redUndoCount + " 黑:" + blackUndoCount + ")", false);
+            refreshStatus("已撤回" + lastMoverName + "的棋。");
         }
     }
 
@@ -307,29 +345,63 @@ public class ChessController extends MouseAdapter {
         isAIThinking = true;
         frame.updateStatus("AI 正在思考中，请稍候...", false);
 
-        new Thread(() -> {
-            MoveRecord aiMove = aiPlayer.findBestMove( 4); 
+        final int requestGameId = gameId;
+        // 在 EDT 上拍快照：AI 线程只读这份快照，
+        // 即使玩家马上开新局，也不会读到重置到一半的棋盘。
+        final Board snapshot = board.copy();
+        final AIPlayer ai = new AIPlayer(snapshot, isAIRed);
 
-            javax.swing.SwingUtilities.invokeLater(() -> {
-                if (aiMove != null && !isGameOver&& isAIThinking) { 
-                    board.tryMove(aiMove.fromRow, aiMove.fromCol, aiMove.toRow, aiMove.toCol);
-                    boardPanel.showLastMove(aiMove.fromRow, aiMove.fromCol, aiMove.toRow, aiMove.toCol);
-                    boardPanel.repaint();
-                    
-                    boolean nextTurnIsRed = board.isRedTurn();
-                    String nextSideName = nextTurnIsRed ? "红方" : "黑方";
-                    String undoInfo = "(剩余悔棋次数 红:" + redUndoCount + " 黑:" + blackUndoCount + ")";
-                    if (board.isInCheck(nextTurnIsRed)) {
-                        frame.updateStatus("当前回合：" + nextSideName + "正被将军！" + undoInfo, true);
-                    } else {
-                        frame.updateStatus("当前回合：" + nextSideName + undoInfo, false);
-                    }
-                    
-                    checkGameOver();
+        new Thread(() -> {
+            MoveRecord aiMove = null;
+            Exception failure = null;
+            try {
+                aiMove = ai.findBestMove(4);
+            } catch (Exception ex) {
+                failure = ex;
+            }
+
+            final MoveRecord result = aiMove;
+            final Exception error = failure;
+            SwingUtilities.invokeLater(() -> {
+                // 这一局已经被“新游戏”取代：丢弃结果。
+                // 不要动 isAIThinking：新一局可能已经又开了一个 AI 线程。
+                if (requestGameId != gameId) {
+                    return;
                 }
-                
-                isAIThinking = false; 
+
+                isAIThinking = false;
+
+                if (error != null) {
+                    error.printStackTrace();
+                    JOptionPane.showMessageDialog(frame,
+                            "AI 计算出现异常，本回合已停止。\n请点击“新游戏”重试。\n" + error,
+                            "AI 错误",
+                            JOptionPane.ERROR_MESSAGE);
+                    frame.updateStatus("AI 计算异常，请点击“新游戏”重试。", true);
+                    return;
+                }
+
+                if (isGameOver) {
+                    return;
+                }
+
+                if (result == null) {
+                    // AI 没有任何合法走法，按困毙/将死处理
+                    refreshStatus("");
+                    checkGameOver();
+                    return;
+                }
+
+                if (!board.tryMove(result.fromRow, result.fromCol, result.toRow, result.toCol)) {
+                    // 理论上不会发生；避免显示一步并没有落子的“上一步”
+                    frame.updateStatus("AI 走法失效，请点击“新游戏”重试。", true);
+                    return;
+                }
+
+                boardPanel.showLastMove(result.fromRow, result.fromCol, result.toRow, result.toCol);
+                refreshStatus("");
+                checkGameOver();
             });
-        }).start();
+        }, "xiangqi-ai").start();
     }
 }
